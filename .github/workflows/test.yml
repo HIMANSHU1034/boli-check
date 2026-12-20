@@ -1,0 +1,108 @@
+name: Boli Check Automated Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install browser testing tools
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Test Boli Check features
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto(Path("index.html").resolve().as_uri())
+
+              def check(source, target, expected):
+                  page.fill("#source", json.dumps(source, ensure_ascii=False))
+                  page.fill("#target", json.dumps(target, ensure_ascii=False))
+                  page.get_by_text("Run Validation", exact=True).click()
+                  result = page.inner_text("#result")
+                  assert expected in result, result
+                  print("PASS:", expected)
+
+              check(
+                  {"hello": "Hello"},
+                  {"hello": "नमस्ते"},
+                  "All Checks Passed"
+              )
+
+              check(
+                  {"login": "Login"},
+                  {},
+                  "Missing key"
+              )
+
+              check(
+                  {"name": "Name"},
+                  {"name": ""},
+                  "Empty translation"
+              )
+
+              check(
+                  {"hello": "Hello {{name}}"},
+                  {"hello": "नमस्ते {{user}}"},
+                  "Placeholder mismatch"
+              )
+
+              check(
+                  {"a": "Hello"},
+                  {"a": "नमस्ते", "b": "Extra"},
+                  "Extra key"
+              )
+
+              check(
+                  {"user": {"name": "Name"}},
+                  {"user": {"name": "नाम"}},
+                  "All Checks Passed"
+              )
+
+              page.fill("#source", "{invalid}")
+              page.get_by_text("Run Validation", exact=True).click()
+              assert "Error:" in page.inner_text("#result")
+              print("PASS: Invalid JSON detection")
+
+              page.get_by_text("Load Demo", exact=True).click()
+              assert page.locator(".issue").count() == 4
+              print("PASS: Demo validation")
+
+              with page.expect_download() as download:
+                  page.get_by_text("Export Report", exact=True).click()
+
+              report = json.loads(download.value.path().read_text())
+              assert report["totalIssues"] == 4
+              print("PASS: Report export")
+
+              browser.close()
+              print("All 9 tests passed successfully!")
+          PY
