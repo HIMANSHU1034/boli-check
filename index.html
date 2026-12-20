@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boli Check | Translation Validator</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080f1e;color:#edf2ff;
+font-family:Arial,sans-serif}
+main{max-width:1100px;margin:auto;padding:25px}
+header{border-bottom:1px solid #293650;
+padding:20px 0;color:#48e5b0;font-size:26px;font-weight:bold}
+h1{font-size:38px;margin-bottom:10px}
+p{color:#a0aec5;line-height:1.6}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.card{background:#111c30;border:1px solid #263653;
+border-radius:16px;padding:20px;margin-top:20px}
+textarea{width:100%;height:250px;background:#070e1b;
+color:#8fffd4;border:1px solid #304361;border-radius:10px;
+padding:15px;font:15px monospace;resize:vertical}
+button{background:#48e5b0;color:#06251b;
+border:0;padding:14px 22px;border-radius:9px;
+font-weight:bold;cursor:pointer;margin:16px 6px 0 0}
+button:hover{opacity:.85}
+.secondary{background:#263653;color:white}
+input{width:100%;margin-bottom:15px}
+.issue{padding:12px;margin:8px 0;background:#30202b;
+color:#ffadb5;border-radius:8px;overflow-wrap:anywhere}
+.good{color:#48e5b0}
+footer{text-align:center;padding:35px;color:#94a3b8}
+@media(max-width:700px){
+.grid{grid-template-columns:1fr}
+h1{font-size:28px}
+main{padding:15px}}
+</style>
+</head>
+<body>
+<main>
+<header>◈ BOLI CHECK</header>
+<h1>Translation Quality Validator</h1>
+<p>Find missing translations, empty values, extra keys
+and placeholder mismatches instantly.</p>
+<p class="good">● Offline · No API Key · Zero Dependencies</p>
+
+<div class="grid">
+<div class="card">
+<h3>01 — Source JSON</h3>
+<input type="file" accept=".json" id="fileA">
+<textarea id="source" aria-label="Source JSON"></textarea>
+</div>
+<div class="card">
+<h3>02 — Translation JSON</h3>
+<input type="file" accept=".json" id="fileB">
+<textarea id="target" aria-label="Translation JSON"></textarea>
+</div>
+</div>
+
+<button onclick="validate()">Run Validation</button>
+<button class="secondary" onclick="demo()">Load Demo</button>
+<button class="secondary" onclick="downloadReport()">
+Export Report</button>
+
+<div class="card" id="result" aria-live="polite">
+Ready to validate.
+</div>
+
+<footer>
+Created by Himanshu Pal<br>
+Boli Check v0.1.0 · Open Source Project
+</footer>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+let report=null;
+
+function flatten(obj,path='',out=new Map()){
+ if(!obj||typeof obj!=='object'||Array.isArray(obj))
+ throw Error('Expected a JSON object');
+ for(const [k,v] of Object.entries(obj)){
+ const key=path+'/'+k.replaceAll('~','~0').replaceAll('/','~1');
+ if(typeof v==='string')out.set(key,v);
+ else flatten(v,key,out);
+ }
+ return out;
+}
+
+function tokens(s){
+ return (s.match(/\{\{\s*[\p{L}\p{M}\p{N}_.-]+\s*\}\}|\{[\p{L}\p{M}\p{N}_.-]+\}|%%|%(?:\d+\$)?[sdif]/gu)||[])
+ .filter(x=>x!=='%%')
+ .map(x=>x.replace(/\s/g,'')).sort();
+}
+
+function validate(){
+ const box=$('result');
+ box.textContent='';
+ report=null;
+ try{
+ const a=flatten(JSON.parse($('source').value));
+ const b=flatten(JSON.parse($('target').value));
+ if(!a.size)throw Error('Source has no messages');
+ const issues=[];
+ for(const [key,value] of a){
+ if(!b.has(key)){
+ issues.push({type:'Missing key',key});
+ }else if(!b.get(key).trim()&&value.trim()){
+ issues.push({type:'Empty translation',key});
+ }else if(JSON.stringify(tokens(value))!==
+ JSON.stringify(tokens(b.get(key)))){
+ issues.push({type:'Placeholder mismatch',key,
+ expected:tokens(value),actual:tokens(b.get(key))});
+ }
+ }
+ for(const key of b.keys()){
+ if(!a.has(key))issues.push({type:'Extra key',key});
+ }
+ report={sourceKeys:a.size,targetKeys:b.size,
+ totalIssues:issues.length,issues};
+
+ const title=document.createElement('h2');
+ title.textContent=issues.length?
+ issues.length+' Issues Found':'✓ All Checks Passed';
+ title.style.color=issues.length?'#ffad85':'#48e5b0';
+ box.append(title);
+ const stats=document.createElement('p');
+ stats.textContent='Source keys: '+a.size+
+ ' | Translation keys: '+b.size;
+ box.append(stats);
+
+ for(const i of issues){
+ const row=document.createElement('div');
+ row.className='issue';
+ row.textContent=i.type+' — '+i.key;
+ if(i.expected)row.textContent+=
+ ' | Expected: '+JSON.stringify(i.expected)+
+ ' | Found: '+JSON.stringify(i.actual);
+ box.append(row);
+ }
+ }catch(e){
+ box.textContent='Error: '+e.message;
+ }
+}
+
+function demo(){
+ $('source').value=JSON.stringify({
+ welcome:'Welcome {{name}}',
+ login:'Login',
+ logout:'Logout',
+ profile:{save:'Save changes'}
+ },null,2);
+
+ $('target').value=JSON.stringify({
+ welcome:'स्वागत है {{user}}',
+ login:'',
+ profile:{save:'बदलाव सहेजें'},
+ extra:'अतिरिक्त'
+ },null,2);
+
+ validate();
+}
+
+function downloadReport(){
+ validate();
+ if(!report)return;
+ const blob=new Blob([JSON.stringify(report,null,2)],
+ {type:'application/json'});
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(blob);
+ link.download='boli-check-report.json';
+ link.click();
+ setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+
+function loadFile(input,field){
+ $(input).onchange=async function(){
+ if(!this.files.length)return;
+ try{
+ $(field).value=await this.files[0].text();
+ validate();
+ }catch(e){
+ $('result').textContent='Unable to read file';
+ }
+ };
+}
+loadFile('fileA','source');
+loadFile('fileB','target');
+demo();
+</script>
+</body>
+</html>
